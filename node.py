@@ -64,6 +64,8 @@ class Node:
         self.holdback = []
         self.values = {}
         self.write_numbers = {}
+        from snapshot import SnapshotManager
+        self.bank = SnapshotManager(self)
     def broadcast(self, event, data):
         for ch in self.channels.values():
             ch.push(event, data)
@@ -134,6 +136,10 @@ class Node:
             self.incoming_chat(data)
         elif event == "version":
             self.integrate_version(data["key"], data["version"])
+        elif event == "payment":
+            self.bank.receive_payment(sender, data)
+        elif event == "marker":
+            self.bank.receive_marker(sender, data)
         else:
             return 400
         self.last_received[sender] = number
@@ -156,6 +162,9 @@ class Node:
             if method == "PUT":
                 self.local_write(key, data["value"], data.get("context", {}))
                 return 200, {}
+        result = self.bank.route(method, path, data)
+        if result is not None:
+            return result
         return 404, {"error": "unknown endpoint"}
 
 class Handler(BaseHTTPRequestHandler):

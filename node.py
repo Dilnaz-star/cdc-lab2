@@ -59,18 +59,22 @@ class Node:
         self.last_received = {peer: 0 for peer in addresses}
         self.messages = []
         self.logical_time = 0
-
+        self.vector = {}
     def broadcast(self, event, data):
         for ch in self.channels.values():
             ch.push(event, data)
 
     def say(self, text):
         self.logical_time += 1
-        message = {"text": text, "from": self.name, "lamport": self.logical_time}
+        self.vector[self.name] = self.vector.get(self.name, 0) + 1
+        message = {"text": text, "from": self.name, "lamport": self.logical_time,
+                   "vc": dict(self.vector)}
         self.messages.append(message)
         self.broadcast("chat", {"message": message})
     def deliver(self, message):
         self.logical_time = max(self.logical_time, message["lamport"]) + 1
+        self.vector = combine(self.vector, message["vc"])
+        self.vector[self.name] = self.vector.get(self.name, 0) + 1
         self.messages.append(message)
     def incoming_chat(self, payload):
         self.deliver(payload["message"])

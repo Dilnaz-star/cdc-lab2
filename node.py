@@ -62,6 +62,8 @@ class Node:
         self.vector = {}
         self.counts = {}
         self.holdback = []
+        self.values = {}
+        self.write_numbers = {}
     def broadcast(self, event, data):
         for ch in self.channels.values():
             ch.push(event, data)
@@ -98,6 +100,24 @@ class Node:
             else:
                 return
 
+    def integrate_version(self, key, version):
+        clock = version["vc"]
+        self.write_numbers[key] = max(self.write_numbers.get(key, 0),
+                                      clock.get(self.name, 0))
+        current = self.values.get(key, [])
+        if any(dominates_or_equal(old["vc"], clock) for old in current):
+            return
+        survivors = [old for old in current
+                     if not dominates_or_equal(clock, old["vc"])]
+        self.values[key] = survivors + [version]
+
+    def local_write(self, key, value, context):
+        clock = dict(context)
+        clock[self.name] = max(clock.get(self.name, 0),
+                               self.write_numbers.get(key, 0)) + 1
+        version = {"value": value, "vc": clock}
+        self.integrate_version(key, version)
+        self.broadcast("version", {"key": key, "version": version})
 
 
     def accept(self, packet):
@@ -112,7 +132,8 @@ class Node:
         event, data = packet["event"], packet["data"]
         if event == "chat":
             self.incoming_chat(data)
-
+        elif event == "version":
+            self.integrate_version(data["key"], data["version"])
         else:
             return 400
         self.last_received[sender] = number
@@ -128,7 +149,13 @@ class Node:
             return 200, {}
         if method == "POST" and path == "/internal":
             return self.accept(data), {}
-
+        if path.startswith("/kv/") and len(path) > 4:
+            key = path[4:]
+            if method == "GET":
+                return 200, {"versions": self.values.get(key, [])}
+            if method == "PUT":
+                self.local_write(key, data["value"], data.get("context", {}))
+                return 200, {}
         return 404, {"error": "unknown endpoint"}
 
 class Handler(BaseHTTPRequestHandler):

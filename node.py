@@ -60,6 +60,8 @@ class Node:
         self.messages = []
         self.logical_time = 0
         self.vector = {}
+        self.counts = {}
+        self.holdback = []
     def broadcast(self, event, data):
         for ch in self.channels.values():
             ch.push(event, data)
@@ -69,15 +71,32 @@ class Node:
         self.vector[self.name] = self.vector.get(self.name, 0) + 1
         message = {"text": text, "from": self.name, "lamport": self.logical_time,
                    "vc": dict(self.vector)}
-        self.messages.append(message)
-        self.broadcast("chat", {"message": message})
+        dependencies = dict(self.counts)
+        self.show(message)
+        self.broadcast("chat", {"message": message, "seen": dependencies})
+        self.release_waiting()
     def deliver(self, message):
         self.logical_time = max(self.logical_time, message["lamport"]) + 1
         self.vector = combine(self.vector, message["vc"])
         self.vector[self.name] = self.vector.get(self.name, 0) + 1
-        self.messages.append(message)
+        self.show(message)
     def incoming_chat(self, payload):
-        self.deliver(payload["message"])
+        self.holdback.append(payload)
+        self.release_waiting()
+    def show(self, message):
+        self.messages.append(message)
+        sender = message["from"]
+        self.counts[sender] = self.counts.get(sender, 0) + 1
+
+    def release_waiting(self):
+        while True:
+            for index, payload in enumerate(self.holdback):
+                if dominates_or_equal(self.counts, payload["seen"]):
+                    self.holdback.pop(index)
+                    self.deliver(payload["message"])
+                    break
+            else:
+                return
 
 
 
